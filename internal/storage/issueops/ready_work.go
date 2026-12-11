@@ -65,6 +65,9 @@ func buildReadyWorkPredicates(ctx context.Context, tx DBTX, filter types.WorkFil
 		inputs.ParentDescendantIDs = descendantIDs
 	}
 
+	if filter.Status == types.StatusOpen {
+		inputs.ActiveCustomStatuses, inputs.ActiveCustomStatusesResolved = getActiveCustomStatusesInTx(ctx, tx)
+	}
 	whereSQL, whereArgs, err := sqlbuild.BuildReadyWorkWhere(filter, tables, inputs)
 	if err != nil {
 		return nil, err
@@ -633,4 +636,26 @@ func buildSQLInClause(ids []string) (string, []interface{}) {
 		args[i] = id
 	}
 	return strings.Join(placeholders, ","), args
+}
+
+// getActiveCustomStatusesInTx reads the category-active custom status names
+// so the ready WHERE can inline them (see ReadyWorkWhereInputs). ok=false on
+// any read error: the caller then keeps the subquery form.
+func getActiveCustomStatusesInTx(ctx context.Context, tx DBTX) (names []string, ok bool) {
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM custom_statuses WHERE category = 'active' ORDER BY name")
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, false
+		}
+		names = append(names, n)
+	}
+	if rows.Err() != nil {
+		return nil, false
+	}
+	return names, true
 }

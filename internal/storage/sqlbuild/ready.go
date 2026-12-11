@@ -78,6 +78,14 @@ type ReadyWorkWhereInputs struct {
 	// ParentDescendantIDs are the transitive descendants of *filter.ParentID;
 	// consulted only when filter.ParentID != nil.
 	ParentDescendantIDs []string
+	// ActiveCustomStatuses are the names of category-active custom statuses,
+	// read up front by the caller when ActiveCustomStatusesResolved is set.
+	// Pre-resolving them lets the singular-open pin render as a plain
+	// `status = ?` / `status IN (...)` instead of an `OR status IN (subquery)`
+	// that keeps Dolt from using the status index (GC3 perf patch). Unresolved
+	// callers keep the subquery form, so semantics are identical either way.
+	ActiveCustomStatuses         []string
+	ActiveCustomStatusesResolved bool
 }
 
 // BuildReadyWorkWhere renders the full ready-work WHERE clause for one table
@@ -99,12 +107,18 @@ func BuildReadyWorkWhere(filter types.WorkFilter, tables FilterTables, in ReadyW
 		// eligible set: built-in open plus category-active custom statuses,
 		// matching the ready_issues view since migration 0025 (GH#5831).
 		// Any other singular status stays exact.
-		if filter.Status == types.StatusOpen {
+		switch {
+		case filter.Status == types.StatusOpen && in.ActiveCustomStatusesResolved && len(in.ActiveCustomStatuses) > 0:
+			ph, a := InPlaceholders(append([]string{string(filter.Status)}, in.ActiveCustomStatuses...))
+			statusClause = fmt.Sprintf("status IN (%s)", ph)
+			args = append(args, a...)
+		case filter.Status == types.StatusOpen && !in.ActiveCustomStatusesResolved:
 			statusClause = "(status = ? OR status IN (SELECT name FROM custom_statuses WHERE category = 'active'))"
-		} else {
+			args = append(args, string(filter.Status))
+		default:
 			statusClause = "status = ?"
+			args = append(args, string(filter.Status))
 		}
-		args = append(args, string(filter.Status))
 	case len(filter.Statuses) > 0:
 		ph, statusArgs := InPlaceholders(filter.Statuses)
 		statusClause = fmt.Sprintf("status IN (%s)", ph)

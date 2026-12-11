@@ -44,6 +44,9 @@ func (r *issueSQLRepositoryImpl) buildReadyWorkPredicates(ctx context.Context, f
 		inputs.ParentDescendantIDs = descendantIDs
 	}
 
+	if filter.Status == types.StatusOpen {
+		inputs.ActiveCustomStatuses, inputs.ActiveCustomStatusesResolved = r.getActiveCustomStatuses(ctx)
+	}
 	whereSQL, args, err := sqlbuild.BuildReadyWorkWhere(filter, tables, inputs)
 	if err != nil {
 		return nil, err
@@ -209,4 +212,25 @@ func (r *issueSQLRepositoryImpl) getDescendantIDs(ctx context.Context, rootID st
 		return nil, fmt.Errorf("parent descendant traversal for %s reached max depth %d", rootID, maxDepth)
 	}
 	return result, nil
+}
+
+// getActiveCustomStatuses is the domain-stack twin of
+// issueops.getActiveCustomStatusesInTx; ok=false keeps the subquery form.
+func (r *issueSQLRepositoryImpl) getActiveCustomStatuses(ctx context.Context) (names []string, ok bool) {
+	rows, err := r.runner.QueryContext(ctx, "SELECT name FROM custom_statuses WHERE category = 'active' ORDER BY name")
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, false
+		}
+		names = append(names, n)
+	}
+	if rows.Err() != nil {
+		return nil, false
+	}
+	return names, true
 }
